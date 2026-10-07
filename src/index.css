@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  }
+  
+  :root {
+    --chart-grid: #e2e8f0;
+    --chart-cursor: #f1f5f9;
+    --chart-tooltip-bg: #ffffff;
+    --chart-tooltip-text: #0f172a;
+    --chart-text: #64748b;
+  }
+  
+  .dark {
+    --chart-grid: #334155;
+    --chart-cursor: #1e293b;
+    --chart-tooltip-bg: #0f172a;
+    --chart-tooltip-text: #f8fafc;
+    --chart-text: #94a3b8;
+  }
+}
+
+/* Custom modern scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Smooth transitions */
+* {
+  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-duration: 150ms;
+}

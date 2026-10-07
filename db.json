@@ -1,0 +1,45 @@
+[
+  {
+    "id": "TMU-2026-003",
+    "nama": "said",
+    "instansi": "pwk",
+    "noHp": "089528435145",
+    "tujuan": "Diskominfosantik",
+    "divisi": "b",
+    "keperluan": "persatuan",
+    "waktuKedatangan": "2026-10-02 14:48 WIB",
+    "status": "Selesai",
+    "catatan": "Menunggu konfirmasi petugas piket OPD",
+    "createdAt": "2026-10-02T07:48:57.250Z"
+  },
+  {
+    "id": "TMU-2026-001",
+    "nama": "Dr. Bambang Setiawan, M.Kom",
+    "instansi": "Kementerian Kominfo RI",
+    "noHp": "081234567890",
+    "tujuan": "Diskominfosantik",
+    "divisi": "Bidang Aplikasi Informatika (APTIKA)",
+    "keperluan": "Koordinasi integrasi Pusat Data Nasional (PDN) dan arsitektur SPBE Pemda Kab. Bekasi",
+    "waktuKedatangan": "2026-08-28 08:30 WIB",
+    "status": "Selesai",
+    "catatan": "Diterima di Ruang Command Center Diskominfosantik",
+    "rating": 5,
+    "feedback": "Pelayanan sangat baik dan cepat!",
+    "createdAt": "2026-08-28T08:30:00.000Z"
+  },
+  {
+    "id": "TMU-2026-002",
+    "nama": "Siti Rahmawati, S.Sos",
+    "instansi": "PT. Jababeka Infrastruktur",
+    "noHp": "085698765432",
+    "tujuan": "DPMPTSP",
+    "divisi": "Bidang Penanaman Modal",
+    "keperluan": "Konsultasi percepatan izin operasional kawasan industri dan perizinan OSS-RBA",
+    "waktuKedatangan": "2026-08-28 09:15 WIB",
+    "status": "Selesai",
+    "catatan": "Pelayanan Loket Investasi DPMPTSP",
+    "rating": 4,
+    "feedback": "Sangat membantu, namun antrian cukup panjang.",
+    "createdAt": "2026-08-28T09:15:00.000Z"
+  }
+]
