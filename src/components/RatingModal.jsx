@@ -97,7 +97,7 @@ export default function RatingModal({ isOpen, onClose }) {
                 </div>
                 <input
                   type="text"
-                  placeholder="Contoh: TMU-2026-001"
+                  placeholder="Contoh: DKIS-2026-001 atau TMU-2026-001"
                   value={searchId}
                   onChange={(e) => setSearchId(e.target.value)}
                   className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 text-sm font-medium uppercase transition-all"

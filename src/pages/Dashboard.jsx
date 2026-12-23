@@ -5,7 +5,7 @@ import {
   CheckCircle2, 
   Search, 
   Filter, 
-  Download, 
+  Upload, 
   Menu, 
   Trash2, 
   Eye, 
@@ -19,12 +19,13 @@ import {
   Plus,
   LayoutGrid,
   List,
-  Star
+  Star,
+  Lock
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, 
-  PieChart, Pie, Cell, Legend
+  PieChart, Pie, Cell
 } from 'recharts';
 import Sidebar from '../components/Sidebar';
 import StatCard from '../components/StatCard';
@@ -35,7 +36,8 @@ import {
   updateGuestStatus, 
   deleteGuest, 
   BIDANG_OPTIONS,
-  getGuests
+  getGuests,
+  getGuestsLocal
 } from '../data/dummyData';
 import socket from '../socketClient';
 
@@ -101,7 +103,7 @@ export default function Dashboard() {
     }
   };
 
-  // Realtime listener dari Firestore (atau fallback localStorage)
+  // Realtime listener (Socket.IO + LocalStorage + Storage Event lintas tab)
   useEffect(() => {
     const userRole = localStorage.getItem('userRole');
     const userOPD = localStorage.getItem('userOPD');
@@ -126,17 +128,36 @@ export default function Dashboard() {
 
     fetchGuests();
 
-    socket.on('guestsUpdated', (data) => {
+    // 1. Sinkronisasi dari Socket.IO (Server lokal / jaringan)
+    const handleServerUpdate = (data) => {
       setGuests(applyFilter(data));
-    });
+    };
+    socket.on('guestsUpdated', handleServerUpdate);
+
+    // 2. Sinkronisasi event lokal dalam tab yang sama
+    const handleLocalUpdate = (e) => {
+      const data = e.detail || getGuestsLocal();
+      setGuests(applyFilter(data));
+    };
+    window.addEventListener('guestsUpdatedLocal', handleLocalUpdate);
+
+    // 3. Sinkronisasi lintas tab browser
+    const handleStorageUpdate = (e) => {
+      if (!e || e.key === 'pemda_bekasi_buku_tamu_data_v2' || e.key === 'pemda_bekasi_buku_tamu_data' || !e.key) {
+        const data = getGuestsLocal();
+        setGuests(applyFilter(data));
+      }
+    };
+    window.addEventListener('storage', handleStorageUpdate);
 
     return () => {
-      socket.off('guestsUpdated');
+      socket.off('guestsUpdated', handleServerUpdate);
+      window.removeEventListener('guestsUpdatedLocal', handleLocalUpdate);
+      window.removeEventListener('storage', handleStorageUpdate);
     };
   }, []);
 
-
-  // Filter logic anti-bug
+  // Filter logic
   const filteredGuests = guests.filter((guest) => {
     if (!guest) return false;
     const nameStr = (guest.nama || '').toLowerCase();
@@ -206,7 +227,7 @@ export default function Dashboard() {
   const userOPD = localStorage.getItem('userOPD');
   const isOpdAdmin = userRole === 'opd_admin';
   
-  // Data Grafik: Top 5 OPD atau Top 5 Divisi (tergantung Role)
+  // Data Grafik: Top 5 OPD atau Top 5 Divisi
   const barChartCounts = guests.reduce((acc, guest) => {
     if (!guest) return acc;
     const key = isOpdAdmin ? (guest.divisi || 'Umum') : (guest.tujuan || 'Tanpa Keterangan');
@@ -216,38 +237,68 @@ export default function Dashboard() {
   const chartDataOPD = Object.keys(barChartCounts)
     .map(key => ({ name: key, Kunjungan: barChartCounts[key] }))
     .sort((a, b) => b.Kunjungan - a.Kunjungan)
-    .slice(0, 5); // Ambil 5 Terbanyak
+    .slice(0, 5);
 
-  // Data Rating IKM
-  const ratedGuests = guests.filter(g => g && typeof g.rating === 'number');
-  const avgRating = ratedGuests.length > 0 
-    ? (ratedGuests.reduce((acc, g) => acc + g.rating, 0) / ratedGuests.length).toFixed(1)
-    : "0";
+  // Poin 7: Algoritma Rating IKM berdasar Standar PermenPAN-RB No. 14/2017
+  const ratedGuests = guests.filter(g => g && typeof g.rating === 'number' && g.rating > 0);
+  const totalRated = ratedGuests.length;
+  const rawAvgRating = totalRated > 0 
+    ? (ratedGuests.reduce((acc, g) => acc + g.rating, 0) / totalRated)
+    : 0;
+  const avgRating = rawAvgRating > 0 ? rawAvgRating.toFixed(2) : "0.0";
+  const ikmScore = rawAvgRating > 0 ? ((rawAvgRating / 5) * 100).toFixed(1) : "0";
+
+  let mutuPelayanan = { predikat: "Belum Ada Data", grade: "-", color: "text-slate-400", bg: "bg-slate-100 dark:bg-slate-800" };
+  const numIkm = parseFloat(ikmScore);
+  if (numIkm >= 88.31) {
+    mutuPelayanan = { predikat: "Sangat Baik", grade: "A", color: "text-emerald-700 dark:text-emerald-400", bg: "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800" };
+  } else if (numIkm >= 76.61) {
+    mutuPelayanan = { predikat: "Baik", grade: "B", color: "text-blue-700 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800" };
+  } else if (numIkm >= 65.00) {
+    mutuPelayanan = { predikat: "Kurang Baik", grade: "C", color: "text-amber-700 dark:text-amber-400", bg: "bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800" };
+  } else if (numIkm > 0) {
+    mutuPelayanan = { predikat: "Tidak Baik", grade: "D", color: "text-rose-700 dark:text-rose-400", bg: "bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800" };
+  }
+
+  const satisfiedCount = ratedGuests.filter(g => g.rating >= 4).length;
+  const satisfactionRate = totalRated > 0 ? Math.round((satisfiedCount / totalRated) * 100) : 0;
+
   const ratingDistribution = [1, 2, 3, 4, 5].map(star => ({
     name: `Bintang ${star}`,
     Jumlah: ratedGuests.filter(g => g.rating === star).length
   }));
 
-  // Handle status update (async, Firestore atau localStorage)
-  const handleStatusChange = async (targetId, newStatus, nama = 'Tamu') => {
-    try {
-      await updateGuestStatus(targetId, newStatus);
-      setGuests(prev => prev.map(g => (g.firestoreId === targetId || g.id === targetId) ? { ...g, status: newStatus } : g));
-      if (selectedGuestDetail && (selectedGuestDetail.firestoreId === targetId || selectedGuestDetail.id === targetId)) {
-        setSelectedGuestDetail(prev => ({ ...prev, status: newStatus }));
+  // Poin 5 & 6: Handle status update dengan Flow Satu Arah, Konfirmasi, & Timestamp Waktu Selesai
+  const promptSelesai = (targetId, nama) => {
+    setActionModal({
+      isOpen: true,
+      type: 'confirm_status',
+      title: 'Selesaikan Pelayanan Tamu?',
+      message: `Tandai kunjungan ${nama || 'Tamu'} sebagai 'Selesai'?\n\nPerhatian: Status yang sudah selesai bersifat permanen (terkunci) dan tidak dapat dikembalikan lagi ke 'Belum'.`,
+      onConfirm: async () => {
+        try {
+          const success = await updateGuestStatus(targetId, 'Selesai');
+          if (success !== false) {
+            const nowTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
+            setGuests(prev => prev.map(g => (g.firestoreId === targetId || g.id === targetId) ? { ...g, status: 'Selesai', waktuSelesai: g.waktuSelesai || nowTime } : g));
+            if (selectedGuestDetail && (selectedGuestDetail.firestoreId === targetId || selectedGuestDetail.id === targetId)) {
+              setSelectedGuestDetail(prev => ({ ...prev, status: 'Selesai', waktuSelesai: prev.waktuSelesai || nowTime }));
+            }
+            setToast({
+              isOpen: true,
+              message: `Pelayanan untuk ${nama || 'Tamu'} berhasil diselesaikan.`,
+              type: 'success'
+            });
+          }
+        } catch (e) {
+          console.error('Gagal update status:', e);
+          setToast({ isOpen: true, message: 'Gagal menyelesaikan kunjungan. Coba lagi.', type: 'error' });
+        }
       }
-      setToast({
-        isOpen: true,
-        message: `Status ${nama} berhasil diubah menjadi ${newStatus}.`,
-        type: 'info'
-      });
-    } catch (e) {
-      console.error('Gagal update status:', e);
-      setToast({ isOpen: true, message: 'Gagal mengubah status. Coba lagi.', type: 'error' });
-    }
+    });
   };
 
-  // Handle delete (async, Firestore atau localStorage)
+  // Handle delete
   const handleDelete = (targetId, nama) => {
     setActionModal({
       isOpen: true,
@@ -295,7 +346,7 @@ export default function Dashboard() {
           
           const drawTableAndSave = (docToSave, yOffset = 30) => {
             try {
-              const tableColumn = ["No", "ID Registrasi", "Waktu", "Nama Lengkap", "Instansi", "Tujuan OPD", "Keperluan", "Status"];
+              const tableColumn = ["No", "ID Registrasi", "Waktu Datang", "Waktu Selesai", "Nama Lengkap", "Instansi", "Tujuan Dinas / OPD", "Divisi / Bidang", "Keperluan", "Status"];
               const tableRows = [];
 
               filteredGuests.forEach((g, idx) => {
@@ -303,9 +354,11 @@ export default function Dashboard() {
                   idx + 1,
                   g.id || '-',
                   g.waktuKedatangan || '-',
+                  g.waktuSelesai || '-',
                   g.nama || '-',
                   g.instansi || '-',
-                  `${g.tujuan || '-'}\n${g.divisi ? '('+g.divisi+')' : ''}`,
+                  g.tujuan || '-',
+                  g.divisi || '-',
                   g.keperluan || '-',
                   g.status || '-'
                 ];
@@ -341,7 +394,7 @@ export default function Dashboard() {
           
           img.onload = () => {
             try {
-              doc.addImage(img, 'PNG', 14, 10, 16, 20); // x, y, width, height
+              doc.addImage(img, 'PNG', 14, 10, 16, 20);
               doc.setFontSize(16);
               doc.text('Laporan Buku Tamu Digital', 35, 18);
               doc.setFontSize(10);
@@ -349,7 +402,7 @@ export default function Dashboard() {
               drawTableAndSave(doc, 35);
             } catch (imgErr) {
               console.error("Gagal memproses gambar logo:", imgErr);
-              drawTableAndSave(doc, 30); // Lanjut tanpa gambar jika error
+              drawTableAndSave(doc, 30);
             }
           };
           
@@ -396,6 +449,7 @@ export default function Dashboard() {
       'No', 
       'ID Registrasi', 
       'Waktu Kedatangan', 
+      'Waktu Selesai',
       'Nama Lengkap', 
       'Instansi / Asal', 
       'Nomor HP/WA', 
@@ -412,6 +466,7 @@ export default function Dashboard() {
         <td style="border: 1px solid #000; text-align: center;">${idx + 1}</td>
         <td style="border: 1px solid #000;">${g.id || ''}</td>
         <td style="border: 1px solid #000;">${g.waktuKedatangan || ''}</td>
+        <td style="border: 1px solid #000;">${g.waktuSelesai || '-'}</td>
         <td style="border: 1px solid #000;">${g.nama || ''}</td>
         <td style="border: 1px solid #000;">${g.instansi || ''}</td>
         <td style="border: 1px solid #000;">${g.noHp || ''}</td>
@@ -451,7 +506,7 @@ export default function Dashboard() {
 
   return (
     <div className="h-screen w-full bg-slate-50 dark:bg-slate-900 flex overflow-hidden font-sans">
-      {/* 1. SIDEBAR (Tetap utuh di kiri, tidak pernah ikut ter-scroll keluar layar) */}
+      {/* 1. SIDEBAR */}
       <Sidebar
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
@@ -459,10 +514,10 @@ export default function Dashboard() {
         onFilterChange={(filter) => setStatusFilter(filter)}
       />
 
-      {/* 2. MAIN CONTENT WRAPPER (Full Height, Flex Col, Overflow Hidden) */}
+      {/* 2. MAIN CONTENT WRAPPER */}
       <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
         
-        {/* Topbar Header (Fixed Top, Shrink-0, Selalu tampil di atas) */}
+        {/* Topbar Header */}
         <header className="shrink-0 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between shadow-sm z-10">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
@@ -506,7 +561,7 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {/* 3. SCROLLABLE BODY AREA (HANYA AREA INI YANG DISCROLL SECARA INDEPENDEN!) */}
+        {/* 3. SCROLLABLE BODY AREA */}
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-5">
           
           {/* Stat Cards Grid */}
@@ -556,11 +611,18 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Chart 2: Indeks Kepuasan (Rating) */}
+            {/* Poin 7: Chart 2 - Indeks Kepuasan Masyarakat (IKM PermenPAN-RB) */}
             <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col sm:flex-row gap-5 items-center">
               <div className="flex-1 w-full text-center sm:text-left">
-                <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Indeks Kepuasan Masyarakat</h3>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 mb-4">Rating pelayanan dari total {ratedGuests.length} ulasan</p>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Indeks Kepuasan Masyarakat (IKM)</h3>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${mutuPelayanan.bg} ${mutuPelayanan.color}`}>
+                    Mutu: {mutuPelayanan.grade} ({mutuPelayanan.predikat})
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 mb-3">
+                  Berdasarkan {totalRated} ulasan &bull; Nilai Konversi: <strong className="text-emerald-700 dark:text-emerald-400">{ikmScore}</strong>/100 ({satisfactionRate}% Puas)
+                </p>
                 
                 <div className="flex items-end justify-center sm:justify-start gap-2 mb-2">
                   <span className="text-4xl font-black text-amber-500 leading-none">{avgRating}</span>
@@ -569,7 +631,7 @@ export default function Dashboard() {
                 
                 <div className="flex items-center justify-center sm:justify-start gap-1">
                   {[1, 2, 3, 4, 5].map(star => (
-                    <svg key={star} className={`w-5 h-5 ${star <= Math.round(avgRating) ? 'text-amber-400' : 'text-slate-200'}`} fill="currentColor" viewBox="0 0 20 20">
+                    <svg key={star} className={`w-5 h-5 ${star <= Math.round(rawAvgRating) ? 'text-amber-400' : 'text-slate-200 dark:text-slate-700'}`} fill="currentColor" viewBox="0 0 20 20">
                       <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
                     </svg>
                   ))}
@@ -619,7 +681,7 @@ export default function Dashboard() {
                 {/* Toolbar Buttons */}
                 <div className="flex flex-wrap items-center gap-2">
                   
-                  {/* View Mode Toggle (Tabel vs Kartu) */}
+                  {/* View Mode Toggle */}
                   <div className="inline-flex rounded-xl border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-800/80 shrink-0">
                     <button
                       onClick={() => setViewMode('table')}
@@ -660,27 +722,29 @@ export default function Dashboard() {
                     <span>{selectedDate ? selectedDate : 'Tanggal'}</span>
                   </button>
 
-                  {/* Tombol Export */}
+                  {/* Poin 1: Tombol Export dengan Simbol Upload (Panah Keluar) */}
                   <div className="flex gap-1.5 items-center">
                     <button
                       onClick={handleExportToExcel}
+                      title="Export Data ke Excel"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 shadow-sm shadow-emerald-600/25 transition-all"
                     >
-                      <Download className="w-3.5 h-3.5" />
+                      <Upload className="w-3.5 h-3.5" />
                       <span>Excel</span>
                     </button>
                     <button
                       onClick={handleExportToPDF}
+                      title="Export Data ke PDF"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 active:scale-95 shadow-sm shadow-rose-600/25 transition-all"
                     >
-                      <Download className="w-3.5 h-3.5" />
+                      <Upload className="w-3.5 h-3.5" />
                       <span>PDF</span>
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* Filter Bar (Search, Time, Status, Bidang Filter) */}
+              {/* Filter Bar */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-3">
                 {/* Search Input */}
                 <div className="sm:col-span-4 lg:col-span-4 relative">
@@ -796,13 +860,13 @@ export default function Dashboard() {
                       <th className="py-3 px-3 sm:px-4 whitespace-nowrap">Waktu Kedatangan</th>
                       <th className="py-3 px-3 sm:px-4">Nama Lengkap</th>
                       <th className="py-3 px-3 sm:px-4">Instansi</th>
-                      <th className="py-3 px-3 sm:px-4">Tujuan</th>
+                      <th className="py-3 px-3 sm:px-4">Tujuan Dinas / OPD</th>
                       <th className="py-3 px-3 sm:px-4 min-w-[180px]">Keperluan</th>
                       <th className="py-3 px-3 sm:px-4 text-center">Status</th>
                       <th className="py-3 px-3 sm:px-4 text-center">Aksi</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50 text-xs sm:text-sm">
                     {filteredGuests.length > 0 ? (
                       filteredGuests.map((guest, index) => (
                         <tr 
@@ -842,13 +906,14 @@ export default function Dashboard() {
                             </span>
                           </td>
 
-                          {/* Tujuan */}
-                          <td className="py-3 px-3 sm:px-4 text-slate-700 dark:text-slate-200 max-w-[200px]">
-                            <span className="font-semibold text-emerald-800 line-clamp-2 text-xs">
-                              {guest.tujuan}
-                            </span>
+                          {/* Poin 4: Tujuan Dinas / OPD Jelas */}
+                          <td className="py-3 px-3 sm:px-4 text-slate-700 dark:text-slate-200 max-w-[220px]">
+                            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-bold text-xs border border-emerald-200 dark:border-emerald-800/60">
+                              <Building className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span className="truncate">{guest.tujuan || 'Tanpa Keterangan'}</span>
+                            </div>
                             {guest.divisi && (
-                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 border-t border-slate-200 dark:border-slate-700/60 pt-0.5">
+                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-1 pl-1 border-l-2 border-emerald-400">
                                 {guest.divisi}
                               </span>
                             )}
@@ -861,20 +926,33 @@ export default function Dashboard() {
                             </p>
                           </td>
 
-                          {/* Status */}
+                          {/* Poin 5 & 6: Status & Waktu Selesai (Terkunci Permanen) */}
                           <td className="py-3 px-3 sm:px-4 text-center whitespace-nowrap">
-                            <select
-                              value={guest.status || 'Belum'}
-                              onChange={(e) => handleStatusChange(guest.firestoreId || guest.id, e.target.value, guest.nama)}
-                              className={`text-[11px] sm:text-xs font-bold px-2.5 py-1 rounded-full border outline-none cursor-pointer transition-all ${
-                                guest.status === 'Selesai'
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                                  : 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
-                              }`}
-                            >
-                              <option value="Belum">Belum</option>
-                              <option value="Selesai">Selesai</option>
-                            </select>
+                            {guest.status === 'Selesai' ? (
+                              <div className="inline-flex flex-col items-center">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 shadow-xs cursor-default">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span>Selesai</span>
+                                  <Lock className="w-3 h-3 text-emerald-500 ml-0.5" title="Terkunci" />
+                                </span>
+                                {guest.waktuSelesai && (
+                                  <span className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5 font-medium">
+                                    {guest.waktuSelesai.includes(' ') ? guest.waktuSelesai.split(' ').slice(1).join(' ') : guest.waktuSelesai}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <button
+                                onClick={() => promptSelesai(guest.firestoreId || guest.id, guest.nama)}
+                                className="group/btn inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-300 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-all active:scale-95 shadow-xs"
+                                title="Klik untuk selesaikan kunjungan"
+                              >
+                                <Clock className="w-3 h-3 text-amber-500 group-hover/btn:hidden" />
+                                <CheckCircle2 className="w-3 h-3 text-white hidden group-hover/btn:inline" />
+                                <span className="group-hover/btn:hidden">Belum</span>
+                                <span className="hidden group-hover/btn:inline">Selesaikan?</span>
+                              </button>
+                            )}
                           </td>
 
                           {/* Aksi */}
@@ -933,18 +1011,29 @@ export default function Dashboard() {
                           <p className="text-xs text-slate-500 dark:text-slate-400">{guest.instansi}</p>
                         </div>
 
-                        <select
-                          value={guest.status || 'Belum'}
-                          onChange={(e) => handleStatusChange(guest.firestoreId || guest.id, e.target.value, guest.nama)}
-                          className={`text-xs font-bold px-2.5 py-1 rounded-full border outline-none cursor-pointer shrink-0 ${
-                            guest.status === 'Selesai'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                              : 'bg-amber-50 text-amber-700 border-amber-300'
-                          }`}
-                        >
-                          <option value="Belum">Belum</option>
-                          <option value="Selesai">Selesai</option>
-                        </select>
+                        {/* Status di Card View */}
+                        {guest.status === 'Selesai' ? (
+                          <div className="flex flex-col items-end shrink-0">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Selesai</span>
+                              <Lock className="w-3 h-3 text-emerald-500" />
+                            </span>
+                            {guest.waktuSelesai && (
+                              <span className="text-[10px] text-slate-400 mt-0.5">
+                                {guest.waktuSelesai}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => promptSelesai(guest.firestoreId || guest.id, guest.nama)}
+                            className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-300 hover:bg-emerald-600 hover:text-white transition-all active:scale-95 shrink-0"
+                          >
+                            <Clock className="w-3.5 h-3.5 text-amber-500" />
+                            <span>Tandai Selesai</span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
@@ -953,7 +1042,7 @@ export default function Dashboard() {
                           <span>{guest.waktuKedatangan}</span>
                         </div>
                         <div>
-                          <span className="font-semibold text-emerald-800 block">Tujuan:</span>
+                          <span className="font-semibold text-emerald-800 block">Tujuan Dinas / OPD:</span>
                           <span className="text-slate-700 dark:text-slate-200 font-semibold">{guest.tujuan}</span>
                           {guest.divisi && (
                             <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1142,16 +1231,35 @@ export default function Dashboard() {
                 </div>
               )}
 
-              <div className="pt-1">
-                <span className="text-slate-400 text-[10px] block mb-1 font-semibold">Ubah Status Kunjungan:</span>
-                <select
-                  value={selectedGuestDetail.status || 'Belum'}
-                  onChange={(e) => handleStatusChange(selectedGuestDetail.firestoreId || selectedGuestDetail.id, e.target.value, selectedGuestDetail.nama)}
-                  className="w-full p-2 rounded-xl border border-slate-300 font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 outline-none"
-                >
-                  <option value="Belum">Belum</option>
-                  <option value="Selesai">Selesai</option>
-                </select>
+              {/* Poin 5 & 6: Status Pelayanan & Waktu Selesai Terkunci */}
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                <span className="text-slate-400 text-[10px] block mb-1.5 font-semibold">Status Pelayanan:</span>
+                {selectedGuestDetail.status === 'Selesai' ? (
+                  <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl border border-emerald-200 dark:border-emerald-800 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                      <div>
+                        <span className="font-bold text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm block">Pelayanan Selesai (Terkunci)</span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">Status permanen tidak dapat diubah kembali</span>
+                      </div>
+                    </div>
+                    {selectedGuestDetail.waktuSelesai && (
+                      <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-700 shrink-0 ml-2">
+                        {selectedGuestDetail.waktuSelesai}
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => {
+                      promptSelesai(selectedGuestDetail.firestoreId || selectedGuestDetail.id, selectedGuestDetail.nama);
+                    }}
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md shadow-emerald-600/20"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Tandai Selesai Pelayanan (Kunci Status)</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1188,4 +1296,3 @@ export default function Dashboard() {
     </div>
   );
 }
-

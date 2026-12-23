@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Select from 'react-select';
 import { 
   User, 
@@ -10,13 +10,15 @@ import {
   Info, 
   Clock, 
   ShieldAlert, 
-  MapPin
+  MapPin,
+  Link as LinkIcon
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import AlertModal from '../components/AlertModal';
 import ActionModal from '../components/ActionModal';
 import RatingModal from '../components/RatingModal';
 import { OPD_BEKASI_OPTIONS, addGuest } from '../data/dummyData';
+import { detectInputAnomaly } from '../data/securityValidator';
 
 // Format opsi OPD Kabupaten Bekasi untuk library react-select
 const selectOptions = OPD_BEKASI_OPTIONS.map((opd) => ({
@@ -34,6 +36,36 @@ export default function FormTamu() {
     divisi: '',
     keperluan: ''
   });
+  const [isMttDetected, setIsMttDetected] = useState(false);
+
+  // Poin 2: Auto-Fill Nama Tamu via Query Parameter HTML MTT (?mtt= atau ?to= atau ?nama=)
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.location.search) {
+        const params = new URLSearchParams(window.location.search);
+        const mttVal = params.get('mtt') || params.get('to') || params.get('nama');
+        const instansiVal = params.get('instansi') || params.get('asal');
+        const tujuanVal = params.get('tujuan') || params.get('opd');
+
+        if (mttVal) {
+          const decodedNama = decodeURIComponent(mttVal.replace(/\+/g, ' '));
+          setFormData(prev => ({ ...prev, nama: decodedNama }));
+          setIsMttDetected(true);
+        }
+        if (instansiVal) {
+          setFormData(prev => ({ ...prev, instansi: decodeURIComponent(instansiVal.replace(/\+/g, ' ')) }));
+        }
+        if (tujuanVal) {
+          const matched = OPD_BEKASI_OPTIONS.find(o => o.toLowerCase() === tujuanVal.toLowerCase());
+          if (matched) {
+            setFormData(prev => ({ ...prev, tujuan: matched }));
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Gagal membaca query parameter MTT:', e);
+    }
+  }, []);
 
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -332,9 +364,20 @@ export default function FormTamu() {
                 
                 {/* 1. Nama Lengkap */}
                 <div>
-                  <label htmlFor="nama" className="block text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 mb-1">
-                    Nama Lengkap <span className="text-rose-500">*</span>
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="nama" className="block text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
+                      Nama Lengkap <span className="text-rose-500">*</span>
+                    </label>
+                    {isMttDetected ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                        <LinkIcon className="w-3 h-3" /> Terisi Otomatis (Link MTT)
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-slate-400 font-normal hidden sm:inline">
+                        Mendukung Parameter URL (?mtt=Nama)
+                      </span>
+                    )}
+                  </div>
                   <div className="relative rounded-xl">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                       <User className="w-4 h-4 sm:w-5 sm:h-5" />

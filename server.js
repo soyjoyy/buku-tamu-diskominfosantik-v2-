@@ -65,6 +65,20 @@ const readDB = () => {
   return JSON.parse(fs.readFileSync(dbPath, 'utf8'));
 };
 
+// Helper Deteksi Anomali Input di Backend
+const isAnomalyPayload = (data) => {
+  if (!data) return false;
+  const check = (val, isNama = false) => {
+    if (!val || typeof val !== 'string') return false;
+    const raw = val.trim();
+    if (/<s*script|<s*\/?s*script\b|<s*\/?[a-zA-Z]|javascript:|onload=|onerror=/i.test(raw)) return true;
+    if (/[<>{}`~\\;]/.test(raw)) return true;
+    if (isNama && (/\d/.test(raw) || /\b(alert|script|eval)\b/i.test(raw))) return true;
+    return false;
+  };
+  return check(data.nama, true) || check(data.instansi) || check(data.keperluan);
+};
+
 const writeDB = (data) => {
   fs.writeFileSync(dbPath, JSON.stringify(data, null, 2));
 };
@@ -73,27 +87,158 @@ app.get('/api/guests', (req, res) => {
   res.json(readDB());
 });
 
+app.post('/api/guests', (req, res) => {
+  const guestData = req.body || {};
+  if (isAnomalyPayload(guestData)) {
+    return res.status(400).json({ error: "Terdeteksi anomali: Mengandung kode script / karakter berbahaya (<script> dilarang)!" });
+  }
+  const db = readDB();
+  const year = new Date().getFullYear();
+  let maxNum = 0;
+  db.forEach(g => {
+    if (g && g.id) {
+      const match = String(g.id).match(/TMU-\d{4}-(\d+)/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (!isNaN(num) && num > maxNum) maxNum = num;
+      }
+    }
+  });
+  const id = guestData.id || `TMU-${year}-${String(maxNum + 1).padStart(3, "0")}`;
+  const existingIdx = db.findIndex(g => g.id === id);
+
+  const newGuest = {
+    id,
+    nama: guestData.nama || "",
+    instansi: guestData.instansi || "",
+    noHp: guestData.noHp || "",
+    tujuan: guestData.tujuan || "Diskominfosantik",
+    divisi: guestData.divisi || "",
+    keperluan: guestData.keperluan || "",
+    waktuKedatangan: guestData.waktuKedatangan || new Date().toISOString(),
+    status: guestData.status || "Belum",
+    catatan: guestData.catatan || "Menunggu konfirmasi petugas piket OPD",
+    createdAt: guestData.createdAt || new Date().toISOString()
+  };
+
+  if (existingIdx >= 0) {
+    db[existingIdx] = { ...db[existingIdx], ...newGuest };
+  } else {
+    db.unshift(newGuest);
+  }
+
+  writeDB(db);
+  io.emit('guestsUpdated', db);
+  res.status(201).json(newGuest);
+});
+
+app.patch('/api/guests/:id/status', (req, res) => {
+  const { id } = req.params;
+  const { status, waktuSelesai } = req.body;
+  const db = readDB();
+  const existing = db.find(g => g.id === id);
+
+  if (existing && existing.status === "Selesai") {
+    return res.status(400).json({ error: "Status 'Selesai' bersifat permanen dan tidak dapat diubah kembali." });
+  }
+
+  const validStatus = ["Belum", "Selesai"].includes(status) ? status : "Belum";
+  const nowWib = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + " WIB";
+  const resolvedWaktuSelesai = validStatus === "Selesai" ? (waktuSelesai || existing?.waktuSelesai || nowWib) : null;
+
+  const updated = db.map(g => g.id === id ? { 
+    ...g, 
+    status: validStatus,
+    waktuSelesai: resolvedWaktuSelesai
+  } : g);
+
+  writeDB(updated);
+  io.emit('guestsUpdated', updated);
+  res.json({ success: true, id, status: validStatus, waktuSelesai: resolvedWaktuSelesai });
+});
+
+app.delete('/api/guests/:id', (req, res) => {
+  const { id } = req.params;
+  const db = readDB();
+  const updated = db.filter(g => g.id !== id);
+  writeDB(updated);
+  io.emit('guestsUpdated', updated);
+  res.json({ success: true, id });
+});
+
+app.post('/api/guests/:id/rating', (req, res) => {
+  const { id } = req.params;
+  const { rating, feedback } = req.body;
+  const db = readDB();
+  const updated = db.map(g => g.id === id ? { ...g, rating, feedback: feedback || "", ratingDate: new Date().toISOString() } : g);
+  writeDB(updated);
+  io.emit('guestsUpdated', updated);
+  res.json({ success: true, id, rating, feedback });
+});
+
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
   socket.on('addGuest', (guestData) => {
+    if (isAnomalyPayload(guestData)) {
+      console.warn('[Security] Ditolak: Anomali script injection terdeteksi dari socket client:', guestData.nama);
+      return;
+    }
     const db = readDB();
     const year = new Date().getFullYear();
+    let maxNum = 0;
+    db.forEach(g => {
+      if (g && g.id) {
+        const match = String(g.id).match(/TMU-\d{4}-(\d+)/);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (!isNaN(num) && num > maxNum) maxNum = num;
+        }
+      }
+    });
+
+    const id = guestData.id || `TMU-${year}-${String(maxNum + 1).padStart(3, "0")}`;
+    const existingIdx = db.findIndex(g => g.id === id);
+
     const newGuest = {
-      id: `TMU-${year}-${String(db.length + 1).padStart(3, "0")}`,
-      ...guestData,
-      status: "Belum",
-      catatan: "Menunggu konfirmasi petugas piket OPD",
-      createdAt: new Date().toISOString()
+      id,
+      nama: guestData.nama || "",
+      instansi: guestData.instansi || "",
+      noHp: guestData.noHp || "",
+      tujuan: guestData.tujuan || "Diskominfosantik",
+      divisi: guestData.divisi || "",
+      keperluan: guestData.keperluan || "",
+      waktuKedatangan: guestData.waktuKedatangan || new Date().toISOString(),
+      status: guestData.status || "Belum",
+      catatan: guestData.catatan || "Menunggu konfirmasi petugas piket OPD",
+      createdAt: guestData.createdAt || new Date().toISOString()
     };
-    db.unshift(newGuest); // add to top
+
+    if (existingIdx >= 0) {
+      db[existingIdx] = { ...db[existingIdx], ...newGuest };
+    } else {
+      db.unshift(newGuest); // add to top
+    }
     writeDB(db);
     io.emit('guestsUpdated', db);
   });
 
-  socket.on('updateStatus', ({ id, status }) => {
+  socket.on('updateStatus', ({ id, status, waktuSelesai }) => {
     const db = readDB();
-    const updated = db.map(g => g.id === id ? { ...g, status } : g);
+    const existing = db.find(g => g.id === id);
+    if (existing && existing.status === "Selesai") {
+      console.warn(`[Socket] Tamu ${id} sudah berstatus Selesai, perubahan ditolak.`);
+      return;
+    }
+    const validStatus = ["Belum", "Selesai"].includes(status) ? status : "Belum";
+    const nowWib = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + " WIB";
+    const resolvedWaktuSelesai = validStatus === "Selesai" ? (waktuSelesai || existing?.waktuSelesai || nowWib) : null;
+
+    const updated = db.map(g => g.id === id ? { 
+      ...g, 
+      status: validStatus,
+      waktuSelesai: resolvedWaktuSelesai
+    } : g);
     writeDB(updated);
     io.emit('guestsUpdated', updated);
   });
